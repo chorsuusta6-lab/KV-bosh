@@ -1,5 +1,5 @@
 // ============================================
-// IJARACHI SAHIFASI — LOGIKA (RASM YUKLASH TUZATILDI)
+// IJARACHI SAHIFASI — LOGIKA (YANGILANGAN)
 // ============================================
 
 const params = new URLSearchParams(window.location.search);
@@ -34,28 +34,14 @@ function hisoblaKechganOylar(kelganSanaStr, bugunObj) {
   return jamiOy > 0 ? jamiOy : 0;
 }
 
-// ---------- RASM YUKLASH FUNKSIYASI ----------
+// ---------- RASM YUKLASH ----------
 
 async function rasmYukla(file, ijarachiId, turi) {
   if (!file) return null;
-  
-  // Fayl nomini unikal qilish (masalan: 1234_profil.jpg)
   const ext = file.name.split('.').pop();
   const nom = `${ijarachiId}_${turi}_${Date.now()}.${ext}`;
-  
-  // Supabase Storage'ga yuklash
-  const { data, error } = await supabaseClient.storage.from('rasmlar').upload(nom, file, {
-    cacheControl: '3600',
-    upsert: true
-  });
-
-  if (error) {
-    console.error("Rasm yuklashda xatolik:", error);
-    alert("Rasm yuklanmadi: " + error.message);
-    return null;
-  }
-
-  // Public URL olish
+  const { data, error } = await supabaseClient.storage.from('rasmlar').upload(nom, file, { cacheControl: '3600', upsert: true });
+  if (error) { alert("Rasm yuklanmadi: " + error.message); return null; }
   const { data: urlData } = supabaseClient.storage.from('rasmlar').getPublicUrl(nom);
   return urlData.publicUrl;
 }
@@ -98,8 +84,7 @@ async function renderKartalar() {
 
   let oylar = [];
   for (let i = -1; i <= 1; i++) {
-    let m = joriyOy + i;
-    let y = joriyYil;
+    let m = joriyOy + i; let y = joriyYil;
     if (m < 0) { m = 11; y--; }
     if (m > 11) { m = 0; y++; }
     oylar.push({ yil: y, oyIndeks: m, nomi: OYLAR[m] });
@@ -109,8 +94,7 @@ async function renderKartalar() {
     let siljish = listMonthsStart * 2;
     oylar = [];
     for (let i = -1 + siljish; i <= 1 + siljish; i++) {
-      let m = joriyOy + i;
-      let y = joriyYil;
+      let m = joriyOy + i; let y = joriyYil;
       while (m < 0) { m += 12; y--; }
       while (m > 11) { m -= 12; y++; }
       oylar.push({ yil: y, oyIndeks: m, nomi: OYLAR[m] });
@@ -126,11 +110,23 @@ async function renderKartalar() {
     const { data: tolovlar } = await supabaseClient.from('tolov_tarixi_yangi').select('summa').eq('ijarachi_id', ij.id);
     const umumiyTolangan = (tolovlar || []).reduce((sum, t) => sum + Number(t.summa), 0);
 
+    // RANG MANTIQI: Qora -> Qizil -> Sariq -> Yashil
     let rang = 'yashil';
     if ((jarimaMap[ij.id]?.qiymat || 0) >= 10) {
       rang = 'qora';
     } else if (umumiyTolangan < umumiyKerak) {
-      rang = 'qizil';
+      rang = 'qizil'; // Qarzdor
+    } else {
+      // Agar qarz bo'lmasa, to'lov kuniga necha kun qolganini tekshiramiz
+      const kelganKun = new Date(ij.kelgan_kun).getDate();
+      let tolovSanasi = new Date(bugun.getFullYear(), bugun.getMonth(), kelganKun);
+      
+      if (bugun <= tolovSanasi) {
+        const farqKun = Math.ceil((tolovSanasi - bugun) / 86400000);
+        if (farqKun <= 5) {
+          rang = 'sariq'; // To'lov kuniga 5 kun qoldi
+        }
+      }
     }
 
     ijarachilarBilanRang.push({ ij, rang, umumiyTolangan, umumiyKerak });
@@ -152,6 +148,7 @@ async function renderKartalar() {
       html += `<div class="group-title ${rang}">${nomlar[rang]}</div>`;
     }
 
+    // Oylar hisoblash
     const kelganSana = new Date(ij.kelgan_kun);
     const kelganYil = kelganSana.getFullYear();
     const kelganOy = kelganSana.getMonth();
@@ -215,6 +212,7 @@ async function renderKartalar() {
       `;
     }
 
+    // ASOSIY KARTA
     html += `
       <div class="ij-card-compact ${rang}" onclick="showDetail('${ij.id}')">
         <div class="ij-header-row">
@@ -225,10 +223,18 @@ async function renderKartalar() {
             ${jarimaHtml}
           </div>
         </div>
+
         <div class="months-slider">
           <button class="month-arrow" onclick="event.stopPropagation(); slideOylar(-1)">◀</button>
           ${oylarHtml}
           <button class="month-arrow" onclick="event.stopPropagation(); slideOylar(1)">▶</button>
+        </div>
+
+        <!-- KARTADAGI TEZKOR TUGMALAR -->
+        <div class="quick-actions" onclick="event.stopPropagation()">
+          ${ij.nomer ? `<button class="btn-quick btn-call" onclick="window.location.href='tel:${ij.nomer.replace(/\s/g, '')}'">📞 Qo'ng'iroq</button>` : ''}
+          ${ij.telegram ? `<button class="btn-quick btn-tg" onclick="window.open('https://t.me/${ij.telegram.replace('@', '')}', '_blank')">📩 Telegram</button>` : ''}
+          <button class="btn-quick btn-pay" onclick="tolovOch('${ij.id}')">💰 To'lov</button>
         </div>
       </div>
     `;
@@ -252,7 +258,7 @@ window.qoshimchaJarima = async function(id) {
   malumotYukla();
 };
 
-// ---------- DETAIL MODAL ----------
+// ---------- ICHKI KARTA (MODAL) ----------
 
 async function showDetail(id) {
   const ij = ijarachiList.find(i => i.id === id);
@@ -306,7 +312,7 @@ async function showDetail(id) {
         <p><b>Umumiy to'langan:</b> <span style="color:#16a34a">${pulFmt(umumiyTolangan)}</span></p>
       </div>
     </div>
-    <p>📞 ${ij.nomer || 'Yo\'q'}</p>
+    <p>📞 ${ij.nomer || 'Yo\'q'} | ✈️ ${ij.telegram || 'Yo\'q'}</p>
     <h4 style="margin-top:16px; margin-bottom:8px; border-bottom:2px solid #2563eb; padding-bottom:4px;">Oylar kesimida to'lov</h4>
     ${tolovlarHtml}
   `;
@@ -314,14 +320,8 @@ async function showDetail(id) {
 }
 
 document.getElementById('dBtnDoc').onclick = () => xujjatlar(currentDetailId);
-document.getElementById('dBtnPay').onclick = () => tolovOch(currentDetailId);
 document.getElementById('dBtnEdit').onclick = () => tahrirla(currentDetailId);
 document.getElementById('dBtnDelete').onclick = () => ochirishIjarachi(currentDetailId);
-document.getElementById('dBtnTelegram').onclick = () => {
-  const ij = ijarachiList.find(i => i.id === currentDetailId);
-  if (ij && ij.telegram) window.open(`https://t.me/${ij.telegram.replace('@', '')}`, '_blank');
-  else alert("Telegram nik kiritilmagan!");
-};
 
 // ---------- TO'LOV QILISH ----------
 
@@ -331,6 +331,7 @@ function tolovOch(id) {
   document.getElementById('detailModal').classList.remove('active');
   document.getElementById('payId').value = id;
   document.getElementById('payName').textContent = ij.ismi;
+  // Summani avtomatik to'ldirish
   document.getElementById('paySumma').value = ij.oylik_tolov;
   document.getElementById('payIzoh').value = '';
 
@@ -371,7 +372,7 @@ document.getElementById('paySave').onclick = async () => {
   malumotYukla();
 };
 
-// ---------- RASM YUKLASH VA IJARACHI SAQLASH ----------
+// ---------- QOLGAN FUNKSIYALAR ----------
 
 document.getElementById('btnAdd').addEventListener('click', () => {
   if (currentKv && ijarachiList.length >= currentKv.sigimi) { alert("Sig'im to'lgan!"); return; }
@@ -402,17 +403,14 @@ function tahrirla(id) {
 document.getElementById('formSave').addEventListener('click', async () => {
   const id = document.getElementById('fId').value;
   const jarimaBall = parseInt(document.getElementById('fJarima').value) || 0;
-  
   const ismi = document.getElementById('fIsmi').value.trim();
   if (!ismi) { alert("Ismni kiriting!"); return; }
 
-  // Tugma loading holatiga o'tadi
   const btn = document.getElementById('formSave');
   btn.textContent = "Saqlanmoqda..."; btn.disabled = true;
 
   const data = {
-    id_kv: kvId,
-    ismi: ismi,
+    id_kv: kvId, ismi: ismi,
     nomer: document.getElementById('fNomer').value.trim() || null,
     telegram: document.getElementById('fTelegram').value.trim() || null,
     oylik_tolov: parseFloat(document.getElementById('fOylik').value) || 0,
@@ -422,7 +420,6 @@ document.getElementById('formSave').addEventListener('click', async () => {
   };
 
   let yangiId = id;
-  
   if (id) {
     await supabaseClient.from('ijarachi').update(data).eq('id', id);
   } else {
@@ -437,25 +434,14 @@ document.getElementById('formSave').addEventListener('click', async () => {
     await supabaseClient.from('jarima').upsert({ ijarachi_id: id, qiymat: jarimaBall, navbat_soni: mavjud.navbat_soni || 0, yangilangan_vaqt: new Date().toISOString() }, { onConflict: 'ijarachi_id' });
   }
 
-  // RASMLARNI YUKLASH
   const profilFile = document.getElementById('fProfil').files[0];
   const pasOldFile = document.getElementById('fPasOld').files[0];
   const pasOrqaFile = document.getElementById('fPasOrqa').files[0];
 
   let yangilanish = {};
-
-  if (profilFile) {
-    const url = await rasmYukla(profilFile, yangiId, 'profil');
-    if (url) yangilanish.profil_rasm = url;
-  }
-  if (pasOldFile) {
-    const url = await rasmYukla(pasOldFile, yangiId, 'pasport_old');
-    if (url) yangilanish.pasport_old = url;
-  }
-  if (pasOrqaFile) {
-    const url = await rasmYukla(pasOrqaFile, yangiId, 'pasport_orqa');
-    if (url) yangilanish.pasport_orqa = url;
-  }
+  if (profilFile) { const url = await rasmYukla(profilFile, yangiId, 'profil'); if (url) yangilanish.profil_rasm = url; }
+  if (pasOldFile) { const url = await rasmYukla(pasOldFile, yangiId, 'pasport_old'); if (url) yangilanish.pasport_old = url; }
+  if (pasOrqaFile) { const url = await rasmYukla(pasOrqaFile, yangiId, 'pasport_orqa'); if (url) yangilanish.pasport_orqa = url; }
 
   if (Object.keys(yangilanish).length > 0) {
     await supabaseClient.from('ijarachi').update(yangilanish).eq('id', yangiId);
@@ -465,8 +451,6 @@ document.getElementById('formSave').addEventListener('click', async () => {
   document.getElementById('formModal').classList.remove('active');
   malumotYukla();
 });
-
-// ---------- QOLGAN FUNKSIYALAR ----------
 
 function ochirishIjarachi(id) {
   document.getElementById('detailModal').classList.remove('active');
