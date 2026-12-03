@@ -1,19 +1,16 @@
 // ============================================
-// ASOSIY SAHIFA (INDEX) — LOGIKA
+// ASOSIY SAHIFA (INDEX) — LOGIKA (OPTIMALLASHTIRILGAN)
 // ============================================
 
 let kvList = [];
 let ijarachiList = [];
 let jarimaMap = {};
+let tolovMap = {}; // Tezkor yuklash uchun
 let deleteTargetId = null;
-
-const OYLAR = ["Yanvar","Fevral","Mart","Aprel","May","Iyun","Iyul","Avgust","Sentabr","Oktyabr","Noyabr","Dekabr"];
 
 // ---------- YORDAMCHI ----------
 
-function pulFmt(n) {
-  return Math.round(Number(n)).toLocaleString('uz-UZ') + " so'm";
-}
+function pulFmt(n) { return Math.round(Number(n)).toLocaleString('uz-UZ') + " so'm"; }
 
 function hisoblaKechganOylar(kelganSanaStr, bugunObj) {
   const kelgan = new Date(kelganSanaStr); kelgan.setHours(0,0,0,0);
@@ -27,27 +24,33 @@ function hisoblaKechganOylar(kelganSanaStr, bugunObj) {
   return jamiOy > 0 ? jamiOy : 0;
 }
 
-async function getUmumiyTolov(ijarachiId) {
-  const { data } = await supabaseClient.from('tolov_tarixi_yangi').select('summa').eq('ijarachi_id', ijarachiId);
-  return (data || []).reduce((sum, t) => sum + Number(t.summa), 0);
-}
-
-// ---------- MA'LUMOT YUKLASH ----------
+// ---------- MA'LUMOT YUKLASH (BITTA SO'ROV) ----------
 
 async function malumotYukla() {
-  const { data: kvData } = await supabaseClient.from('kv').select('*').order('nomi');
-  kvList = kvData || [];
+  // Barcha ma'lumotlarni parallel (bir vaqtda) yuklaymiz
+  const [kvRes, ijRes, jarimaRes, tolovRes, xarajatRes] = await Promise.all([
+    supabaseClient.from('kv').select('*').order('nomi'),
+    supabaseClient.from('ijarachi').select('*'),
+    supabaseClient.from('jarima').select('*'),
+    supabaseClient.from('tolov_tarixi_yangi').select('ijarachi_id, summa, sana'),
+    supabaseClient.from('xarajat').select('summa, sana').eq('bekor', false)
+  ]);
 
-  const { data: ijData } = await supabaseClient.from('ijarachi').select('*');
-  ijarachiList = ijData || [];
-
-  const { data: jarimaData } = await supabaseClient.from('jarima').select('*');
+  kvList = kvRes.data || [];
+  ijarachiList = ijRes.data || [];
+  
   jarimaMap = {};
-  (jarimaData || []).forEach(j => { jarimaMap[j.ijarachi_id] = j.qiymat || 0; });
+  (jarimaRes.data || []).forEach(j => { jarimaMap[j.ijarachi_id] = j.qiymat || 0; });
+
+  tolovMap = {};
+  (tolovRes.data || []).forEach(t => {
+    if (!tolovMap[t.ijarachi_id]) tolovMap[t.ijarachi_id] = 0;
+    tolovMap[t.ijarachi_id] += Number(t.summa);
+  });
 
   await boshJoyYangila();
-  await renderStatistika();
-  await renderKvKartalari();
+  renderStatistika(tolovRes.data || [], xarajatRes.data || []);
+  renderKvKartalari();
 }
 
 async function boshJoyYangila() {
@@ -63,14 +66,14 @@ async function boshJoyYangila() {
 
 // ---------- STATISTIKA ----------
 
-async function renderStatistika() {
+function renderStatistika(barchaTolovlar, barchaXarajatlar) {
   const bugun = new Date(); bugun.setHours(0,0,0,0);
   let yaqin = 0, qarzdor = 0;
 
   for (const ij of ijarachiList) {
     const kelganOylar = hisoblaKechganOylar(ij.kelgan_kun, bugun);
     const umumiyKerak = kelganOylar * Number(ij.oylik_tolov);
-    const umumiyTolangan = await getUmumiyTolov(ij.id);
+    const umumiyTolangan = tolovMap[ij.id] || 0;
 
     if (umumiyTolangan < umumiyKerak) {
       qarzdor++;
@@ -88,41 +91,45 @@ async function renderStatistika() {
   document.getElementById('statYaqin').textContent = yaqin;
   document.getElementById('statQarzdor').textContent = qarzdor;
 
-  const oyBosh = new Date(bugun.getFullYear(), bugun.getMonth(), 1).toISOString();
-  const oyOxir = new Date(bugun.getFullYear(), bugun.getMonth() + 1, 0, 23, 59, 59).toISOString();
+  // Oylik foyda
+  const joriyOy = bugun.getMonth();
+  const joriyYil = bugun.getFullYear();
 
-  const { data: tolovlar } = await supabaseClient.from('tolov_tarixi_yangi').select('summa').gte('sana', oyBosh).lte('sana', oyOxir);
-  const tushum = (tolovlar || []).reduce((s, t) => s + Number(t.summa), 0);
+  const oylikTushum = barchaTolovlar.filter(t => {
+    const d = new Date(t.sana);
+    return d.getMonth() === joriyOy && d.getFullYear() === joriyYil;
+  }).reduce((s, t) => s + Number(t.summa), 0);
 
-  const { data: xarajatlar } = await supabaseClient.from('xarajat').select('summa').eq('bekor', false).gte('sana', oyBosh).lte('sana', oyOxir);
-  const xarajat = (xarajatlar || []).reduce((s, x) => s + Number(x.summa), 0);
+  const oylikXarajat = barchaXarajatlar.filter(x => {
+    const d = new Date(x.sana);
+    return d.getMonth() === joriyOy && d.getFullYear() === joriyYil;
+  }).reduce((s, x) => s + Number(x.summa), 0);
 
-  document.getElementById('statFoyda').textContent = pulFmt(tushum - xarajat);
+  document.getElementById('statFoyda').textContent = pulFmt(oylikTushum - oylikXarajat);
 }
 
 // ---------- KV KARTALARI ----------
 
-async function renderKvKartalari() {
+function renderKvKartalari() {
   const grid = document.getElementById('kvGrid');
   if (kvList.length === 0) {
     grid.innerHTML = '<p class="loading">Hozircha KV yo\'q.</p>';
     return;
   }
 
+  const bugun = new Date(); bugun.setHours(0,0,0,0);
   let kvlarBilanRang = [];
 
   for (const kv of kvList) {
     const ijarachilar = ijarachiList.filter(i => i.id_kv === kv.id);
     let engYomonRang = 'yashil';
-    const bugun = new Date(); bugun.setHours(0,0,0,0);
 
     for (const ij of ijarachilar) {
-      const jarima = jarimaMap[ij.id] || 0;
-      if (jarima >= 10) { engYomonRang = 'qora'; break; }
+      if ((jarimaMap[ij.id] || 0) >= 10) { engYomonRang = 'qora'; break; }
 
       const kelganOylar = hisoblaKechganOylar(ij.kelgan_kun, bugun);
       const umumiyKerak = kelganOylar * Number(ij.oylik_tolov);
-      const umumiyTolangan = await getUmumiyTolov(ij.id);
+      const umumiyTolangan = tolovMap[ij.id] || 0;
 
       if (umumiyTolangan < umumiyKerak) {
         engYomonRang = 'qizil';
@@ -209,8 +216,6 @@ document.getElementById('kvSave').addEventListener('click', async () => {
   kvModal.classList.remove('active');
   malumotYukla();
 });
-
-// ---------- O'CHIRISH ----------
 
 const deleteModal = document.getElementById('deleteModal');
 
