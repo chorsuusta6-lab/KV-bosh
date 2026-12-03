@@ -1,5 +1,5 @@
 // ============================================
-// IJARACHI SAHIFASI — LOGIKA (YANGILANGAN)
+// IJARACHI SAHIFASI — LOGIKA (OPTIMALLASHTIRILGAN)
 // ============================================
 
 const params = new URLSearchParams(window.location.search);
@@ -34,8 +34,6 @@ function hisoblaKechganOylar(kelganSanaStr, bugunObj) {
   return jamiOy > 0 ? jamiOy : 0;
 }
 
-// ---------- RASM YUKLASH ----------
-
 async function rasmYukla(file, ijarachiId, turi) {
   if (!file) return null;
   const ext = file.name.split('.').pop();
@@ -69,7 +67,7 @@ async function malumotYukla() {
   await renderKartalar();
 }
 
-// ---------- KARTALARNI RENDER QILISH ----------
+// ---------- KARTALARNI RENDER QILISH (OPTIMALLASHTIRILGAN) ----------
 
 async function renderKartalar() {
   const container = document.getElementById('listContainer');
@@ -101,30 +99,35 @@ async function renderKartalar() {
     }
   }
 
+  // 💥 ENG MUHIM OPTIMIZATSIYA: Barcha to'lovlarni bir marta yuklab olish!
+  const { data: barchaTolovlar } = await supabaseClient.from('tolov_tarixi_yangi').select('ijarachi_id, summa');
+  
+  const tolovMap = {};
+  (barchaTolovlar || []).forEach(t => {
+    if (!tolovMap[t.ijarachi_id]) tolovMap[t.ijarachi_id] = 0;
+    tolovMap[t.ijarachi_id] += Number(t.summa);
+  });
+
   let ijarachilarBilanRang = [];
 
   for (const ij of ijarachiList) {
     const kelganOylar = hisoblaKechganOylar(ij.kelgan_kun, bugun);
     const umumiyKerak = kelganOylar * Number(ij.oylik_tolov);
-    
-    const { data: tolovlar } = await supabaseClient.from('tolov_tarixi_yangi').select('summa').eq('ijarachi_id', ij.id);
-    const umumiyTolangan = (tolovlar || []).reduce((sum, t) => sum + Number(t.summa), 0);
+    const umumiyTolangan = tolovMap[ij.id] || 0;
 
-    // RANG MANTIQI: Qora -> Qizil -> Sariq -> Yashil
     let rang = 'yashil';
     if ((jarimaMap[ij.id]?.qiymat || 0) >= 10) {
       rang = 'qora';
     } else if (umumiyTolangan < umumiyKerak) {
-      rang = 'qizil'; // Qarzdor
+      rang = 'qizil';
     } else {
-      // Agar qarz bo'lmasa, to'lov kuniga necha kun qolganini tekshiramiz
       const kelganKun = new Date(ij.kelgan_kun).getDate();
       let tolovSanasi = new Date(bugun.getFullYear(), bugun.getMonth(), kelganKun);
       
       if (bugun <= tolovSanasi) {
         const farqKun = Math.ceil((tolovSanasi - bugun) / 86400000);
         if (farqKun <= 5) {
-          rang = 'sariq'; // To'lov kuniga 5 kun qoldi
+          rang = 'sariq';
         }
       }
     }
@@ -148,7 +151,6 @@ async function renderKartalar() {
       html += `<div class="group-title ${rang}">${nomlar[rang]}</div>`;
     }
 
-    // Oylar hisoblash
     const kelganSana = new Date(ij.kelgan_kun);
     const kelganYil = kelganSana.getFullYear();
     const kelganOy = kelganSana.getMonth();
@@ -212,7 +214,6 @@ async function renderKartalar() {
       `;
     }
 
-    // ASOSIY KARTA
     html += `
       <div class="ij-card-compact ${rang}" onclick="showDetail('${ij.id}')">
         <div class="ij-header-row">
@@ -230,7 +231,7 @@ async function renderKartalar() {
           <button class="month-arrow" onclick="event.stopPropagation(); slideOylar(1)">▶</button>
         </div>
 
-        <!-- KARTADAGI TEZKOR TUGMALAR -->
+        <!-- TEZKOR TUGMALAR -->
         <div class="quick-actions" onclick="event.stopPropagation()">
           ${ij.nomer ? `<button class="btn-quick btn-call" onclick="window.location.href='tel:${ij.nomer.replace(/\s/g, '')}'">📞 Qo'ng'iroq</button>` : ''}
           ${ij.telegram ? `<button class="btn-quick btn-tg" onclick="window.open('https://t.me/${ij.telegram.replace('@', '')}', '_blank')">📩 Telegram</button>` : ''}
@@ -331,7 +332,6 @@ function tolovOch(id) {
   document.getElementById('detailModal').classList.remove('active');
   document.getElementById('payId').value = id;
   document.getElementById('payName').textContent = ij.ismi;
-  // Summani avtomatik to'ldirish
   document.getElementById('paySumma').value = ij.oylik_tolov;
   document.getElementById('payIzoh').value = '';
 
